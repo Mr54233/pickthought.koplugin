@@ -88,7 +88,6 @@ local function make_env()
     function plugin:show_thought_popup_width_picker() end
     function plugin:show_thought_popup_font_size_picker() end
     function plugin:show_thought_popup_contrast_picker() end
-    function plugin:show_comment_cache_picker() end
     -- A4:开关行回调链路 toggle_annotation_visibility(真身在 main.lua,
     -- 此处桩记录调用并直接改偏好,验证菜单语义即可)。
     function plugin:toggle_annotation_visibility()
@@ -224,20 +223,17 @@ T.case("设置抽屉:六项构成,弹窗设置与账号已外移", function()
     T.ok(not table.concat(items, "|"):find("账号", 1, true), "账号已并入登录行动作面板")
 end)
 
-T.case("想法弹窗设置:九项构成、三分区开关联动", function()
+T.case("想法弹窗设置:六项构成、左右翻页开关(评论功能已移除,2026-12-14)", function()
     local env = make_env()
     local popup = texts(Menus.thought_popup_menu(env.plugin))
-    T.eq(#popup, 9, "想法弹窗设置共 9 项")
+    T.eq(#popup, 6, "想法弹窗设置共 6 项")
     T.eq(popup[1], "位置：居中", "位置默认居中")
     T.eq(popup[6], "点击左右区域翻页", "第 6 项是左右点按翻页")
     local items = Menus.thought_popup_menu(env.plugin)
     T.ok(not items[6].checked_func(), "左右点按翻页默认关闭")
-    T.ok(not items[7].enabled_func(), "中间区域开评论在翻页开关关闭时置灰")
     items[6].callback()
     T.eq(env.prefs.thoughts.tap_to_page, true, "左右点按翻页可开启")
-    T.ok(items[7].enabled_func(), "开启翻页后中间区域开评论变为可用")
-    items[7].callback()
-    T.eq(env.prefs.thoughts.comment_tap_open, true, "中间区域开评论可开启")
+    T.ok(not table.concat(popup, "|"):find("评论", 1, true), "无评论相关菜单项")
 end)
 
 T.case("划线样式菜单:开关+边缘两项+线条三项+文字四项(A4+边缘设置)", function()

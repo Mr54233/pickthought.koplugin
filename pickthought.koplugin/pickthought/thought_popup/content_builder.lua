@@ -185,28 +185,14 @@ function ContentBuilder.build(items, opts)
             }
         end
 
-        -- meta 行只在有话可说时渲染(作者/赞/评论数至少一项非空):
-        -- 底部评论视图的父想法引用块三项全空,不再多出孤行。
+        -- meta 行只在有话可说时渲染(作者/赞至少一项非空),
+        -- 不渲染空行。
         local author = trimText(tostring(item.author or ""))
         local likes = tonumber(item.likes_count) or 0
-        local comment_count = tonumber(item.comment_count) or 0
-        if author ~= "" or likes > 0 or comment_count > 0 then
+        if author ~= "" or likes > 0 then
             if author == "" then author = "微信读书用户" end
-            -- 双列样式(上游 #193):author 左列,右列承载 ♥ 与 ❝ 两个
-            -- 计数字段(2026-10-07 真机反馈:❝ 留在作者尾看着像作者名
-            -- 的一部分,应与点赞同列右置);零赞时右列纯 "❝ M" 照样右对齐。
-            -- ❝(U+275D,实心引号饰符,Dingbats 区):与 ♥ 同为实心图标,
-            -- 语义"说过的话"。刻意不用 4 字节 emoji——meta 块 XText
-            -- shaping 走 emoji 回退字形有 SIGBUS 前科(sanitize_meta 因此存在)。
-            local meta_right
-            if likes > 0 then
-                meta_right = "♥ " .. tostring(likes)
-            end
-            if comment_count > 0 then
-                meta_right = meta_right
-                    and (meta_right .. " · ❝ " .. tostring(comment_count))
-                    or ("❝ " .. tostring(comment_count))
-            end
+            -- 双列样式(上游 #193):author 左列,点赞数右列。
+            local meta_right = likes > 0 and ("♥ " .. tostring(likes)) or nil
             blocks[#blocks + 1] = {
                 kind = "meta",
                 variant = "meta",

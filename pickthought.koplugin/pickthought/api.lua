@@ -182,13 +182,6 @@ function Api:call(name, params, request_options)
     return unwrap(data)
 end
 
-function Api:shelf(options)
-    options=options or {}
-    return self:call("/shelf/sync", {}, {
-        retries=options.retries==nil and 1 or options.retries,
-        timeout=options.timeout or {10,18},
-    })
-end
 function Api:web_search(q, offset, count)
     local url = WEB .. "/web/search/global?keyword=" .. Protocol.escape(tostring(q or ""))
         .. "&maxIdx=" .. tostring(offset or 0) .. "&count=" .. tostring(count or 32) .. "&fragmentSize=120"
@@ -207,59 +200,6 @@ function Api:search(q, offset, count)
     error(data)
 end
 
--- 热门划线:chapterUid 参数不起过滤作用,整本一次拉回,调用方按章分组。
-function Api:web_bestbookmarks(id)
-    id = tostring(id or "")
-    if id == "" then error("invalid book id") end
-    return self:_web_call(function()
-        return self.http:get_json(WEB .. "/web/book/bestbookmarks?bookId=" .. Protocol.escape(id)
-            .. "&count=2000&synckey=0", {retries=2, headers={Referer=Protocol.reader_url(id)}})
-    end)
-end
-
--- 章节想法(公开热门,含 range/content/abstract/作者)。
-function Api:web_chapter_reviews(id, uid)
-    id = tostring(id or "")
-    if id == "" then error("invalid book id") end
-    return self:_web_call(function()
-        return self.http:get_json(WEB .. "/web/review/list?bookId=" .. Protocol.escape(id)
-            .. "&chapterUid=" .. Protocol.escape(uid)
-            .. "&listType=8&maxIdx=0&count=100&listMode=3&synckey=0",
-            {retries=2, headers={Referer=Protocol.reader_url(id)}})
-    end)
-end
-
--- 单条想法的评论列表(Web 端 /web/review/single,参数与上游 weread PR #106
--- 的 Client:get_review_comments 对齐,需求见 docs/requirement-thought-comments)。
--- 返回原始响应 table,归一化在 pickthought.review_comments 完成;
--- review_id 为空时按实施文档契约直接返回结果形态的失败值,不发请求。
--- 评论是用户点按触发的低频请求:独立限速作用域,冷却期 fail-fast 避免阻塞 UI。
-function Api:review_comments(review_id, options)
-    review_id = tostring(review_id or "")
-    if review_id == "" then
-        return { ok = false, error = "invalid_review_id" }
-    end
-    options = options or {}
-    return self:_web_call(function()
-        return self.http:get_json(WEB .. "/web/review/single?reviewId=" .. Protocol.escape(review_id)
-            .. "&commentsCount=" .. tostring(math.floor(tonumber(options.comments_count) or 50))
-            .. "&commentsDirection=0&likesCount=0&synckey=0", {
-            retries = 1,
-            timeout = {8, 15},
-            headers = {
-                Accept = "application/json, text/plain, */*",
-                Referer = WEB .. "/",
-            },
-            pacing_scope = "review-comments",
-            -- 评论数懒加载的预取批量会传 pacing_min_interval=0.2 压总时长;
-            -- 点击路径不传,维持 0.45。
-            min_interval = math.max(0.15, tonumber(options.pacing_min_interval) or 0.45),
-            pacing_jitter = 0.10,
-            rate_limit_scope = "review-comments",
-            rate_limit_fail_fast = true,
-        })
-    end)
-end
 function Api:book(id) return self:call("/book/info", {bookId=tostring(id)}) end
 
 -- 章节列表走原版实测过的 web 端点(Cookie 鉴权,响应为
@@ -289,28 +229,6 @@ function Api:chapters(id)
     if fallback_ok then return fallback end
     error(data)
 end
-function Api:progress(id) return self:call("/book/getprogress", {bookId=tostring(id), _t=os.time()}) end
-function Api:web_progress(id)
-    id=tostring(id or "")
-    if id=="" then error("invalid book id") end
-    local url="https://weread.qq.com/web/book/getProgress?bookId="
-        ..Protocol.escape(id).."&_="..tostring(os.time())..tostring(math.random(1000,9999))
-    local data=self.http:get_json(url,{
-        auth=true,retries=0,timeout={8,15},
-        headers={
-            Accept="application/json, text/plain, */*",
-            Referer=Protocol.reader_url(id),
-            ["Cache-Control"]="no-cache, no-store, max-age=0",
-            Pragma="no-cache",
-        },
-    })
-    if type(data)=="table" then
-        data._progress_source="web_cookie"
-        data._progress_fetched_at=os.time()
-    end
-    return data
-end
-
 local WEB_ANNOTATION_OPTIONS = {
     auth = true, retries = 1, timeout = {10, 18},
     pacing_scope = "annotations-web", min_interval = 0.45,
