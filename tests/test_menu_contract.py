@@ -91,14 +91,26 @@ class MenuContractTests(unittest.TestCase):
             self.assertNotIn("EnsureOnline", text, f"{path.name} 不得引用 EnsureOnline")
             self.assertNotIn("comment_count", text, f"{path.name} 不得含评论数逻辑")
             self.assertNotIn("/web/review/single", text, f"{path.name} 不得调用评论接口")
+        # 端点与已删方法定义的断言落在定义处 api.lua,防止只在 main.lua 恢复
+        # 接线也能骗过契约(CodeRabbit PR#45 一轮);方法名断言同时覆盖
+        # 没有独立端点字符串的 Api:web_progress。
+        api = (plugin_dir / "pickthought/api.lua").read_text(encoding="utf-8")
+        for endpoint in ("/shelf/sync", "/book/getprogress", "/web/book/bestbookmarks",
+                         "/web/review/list", "/web/review/single"):
+            self.assertNotIn(endpoint, api, f"api.lua 不得包含无调用方端点 {endpoint}")
+        for method in ("function Api:review_comments", "function Api:shelf",
+                       "function Api:progress", "function Api:web_progress",
+                       "function Api:web_bestbookmarks", "function Api:web_chapter_reviews"):
+            self.assertNotIn(method, api, f"api.lua 不得恢复已删方法 {method}")
         source = (plugin_dir / "main.lua").read_text(encoding="utf-8")
         for endpoint in ("/shelf/sync", "/book/getprogress", "/web/book/bestbookmarks", "/web/review/list"):
             self.assertNotIn(endpoint, source, f"main.lua 不得包含无调用方端点 {endpoint}")
+        store = (plugin_dir / "pickthought/store.lua").read_text(encoding="utf-8")
+        # 三个孤儿键都必须出现在清除循环里(行为断言在 test_thought_popup_config)。
         for setting in ("comment_cache_seconds", "comment_tap_open", "comment_fetch_notice"):
             self.assertNotIn(setting, (plugin_dir / "pickthought/ui/menus.lua").read_text(encoding="utf-8"))
             self.assertNotIn(setting, (plugin_dir / "pickthought/thought_popup/popup_config.lua").read_text(encoding="utf-8"))
-        store = (plugin_dir / "pickthought/store.lua").read_text(encoding="utf-8")
-        self.assertIn('"comment_cache_seconds"', store, "store 归一化应清除评论孤儿键")
+            self.assertIn(f'"{setting}"', store, f"store 归一化应清除孤儿键 {setting}")
 
     def test_book_actions_has_single_reset_and_restore_entries(self):
         # F6(真机反馈 2026-09-13 二轮):book_actions 里「重置本书」曾字面重复

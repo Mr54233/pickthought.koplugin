@@ -167,18 +167,20 @@ function ContentBuilder.build(items, opts)
         blocks[#blocks + 1] = {
             kind = "paragraph",
             variant = "quote",
+            item_index = 1,
             text = quote,
             fg = adjustedGray(6, opts.contrast),
         }
     end
 
     for item_index, item in ipairs(items) do
-        -- 条目分隔线(上游 #193 双列样式):第二条起,每条想法上方一条灰线;
-        -- 第一条不画(无 leading separator)。间距 0.30em 前后——上游 0.54em
-        -- 在撷思字号下条目间距明显偏松(真机反馈"行高太高"),压紧一档。
+        -- 条目索引穿透到布局片段:长按定位按 piece.item_index 直接取条目,
+        -- 不数 meta 行——作者空+零赞的条目(含中间条目)不渲染 meta 行,
+        -- 数数会错位(CodeRabbit PR#45 一轮)。
         if item_index > 1 then
             blocks[#blocks + 1] = {
                 kind = "separator",
+                item_index = item_index,
                 fg = adjustedGray(10, opts.contrast),
                 spacing_before = 0.30,
                 spacing_after = 0.30,
@@ -196,6 +198,7 @@ function ContentBuilder.build(items, opts)
             blocks[#blocks + 1] = {
                 kind = "meta",
                 variant = "meta",
+                item_index = item_index,
                 text = author,
                 likes_text = meta_right,
                 likes_fg = adjustedGray(7, opts.contrast),
@@ -210,6 +213,7 @@ function ContentBuilder.build(items, opts)
             blocks[#blocks + 1] = {
                 kind = "paragraph",
                 variant = "content",
+                item_index = item_index,
                 text = content,
                 fg = adjustedGray(5, opts.contrast),
             }

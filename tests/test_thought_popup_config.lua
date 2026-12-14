@@ -137,6 +137,28 @@ T.case("新安装偏好直接使用上游最终默认值并可持久化", functi
     T.ok(restored.tap_to_page, "点击翻页设置保存后可恢复")
 end)
 
+T.case("评论孤儿键启动期幂等清除,受支持字段保留(CodeRabbit PR#45)", function()
+    backing = {schema = 1, preferences = {thoughts = {
+        comment_cache_seconds = 600, comment_tap_open = true,
+        comment_fetch_notice = true, tap_to_page = true,
+        position = "bottom", contrast = 5,
+    }}}
+    local store = Store:new{data_dir = "/data/orphan", settings_path = "/settings/orphan.lua"}
+    local thoughts = store:preferences().thoughts
+    for _, key in ipairs({"comment_cache_seconds", "comment_tap_open", "comment_fetch_notice"}) do
+        T.ok(thoughts[key] == nil, "孤儿键已清除: " .. key)
+    end
+    T.ok(thoughts.tap_to_page, "受支持的 tap_to_page 保留")
+    T.eq(thoughts.position, "bottom", "受支持的 position 保留")
+    T.eq(thoughts.contrast, 5, "受支持的 contrast 保留")
+    -- 幂等:第二次归一化不报错、不复活键。
+    store:normalize_thought_popup_preferences()
+    local again = store:preferences().thoughts
+    for _, key in ipairs({"comment_cache_seconds", "comment_tap_open", "comment_fetch_notice"}) do
+        T.ok(again[key] == nil, "重复归一化仍清除: " .. key)
+    end
+end)
+
 -- 恢复 json 引擎,后续测试(如 test_review_comments)依赖完整的 encode/decode。
 package.preload["pickthought.json"] = ORIGINAL_JSON_PRELOAD
 package.loaded["pickthought.json"] = ORIGINAL_JSON_LOADED

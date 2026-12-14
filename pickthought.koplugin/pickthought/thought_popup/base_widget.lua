@@ -77,17 +77,6 @@ function BaseThoughtPopupWidget:_handleCloseAction()
     UIManager:close(self)
 end
 
---- items[1] 是否渲染 meta 行(content_builder:作者/点赞数任一非空才渲染)。
---- _findItemAtContentY 用它修正"第 k 个 meta 块对应第几条 item"的定位:
---- 首条没有 meta 行时,后续 meta 块对应 items[2]、items[3]…,
---- 直接数 meta 会整体错一位。
-local function first_item_has_meta(items)
-    local first = type(items) == "table" and items[1] or nil
-    if type(first) ~= "table" then return false end
-    if tostring(first.author or ""):gsub("%s", "") ~= "" then return true end
-    return (tonumber(first.likes_count) or 0) > 0
-end
-
 --- 长按想法的动作菜单:复制/生成二维码。
 function BaseThoughtPopupWidget:_showThoughtActionMenu(item)
     local popup = self
@@ -125,25 +114,18 @@ function BaseThoughtPopupWidget:onShow()
     end)
 end
 
---- 命中点取物:引用块与 meta 行的偏移映射,长按用。
+--- 命中点取物:按布局片段携带的条目索引定位,长按用。
+--- content_builder 把 item_index 写进每个 block,pages 原样穿透到 piece;
+--- 不数 meta 行——作者空+零赞的条目(含中间条目)无 meta 行,数数会错位
+--- (CodeRabbit PR#45 一轮;全角空格作者等 trim 语义差异也不再敏感)。
 function BaseThoughtPopupWidget:_findItemAtContentY(y)
     local pieces = self._pages and self._pages.layout and self._pages.layout.pieces
     if not pieces then return nil end
-    local item_idx = 0
-    -- 首条不渲染 meta 行时,第 k 个 meta 块对应 items[k+1]:用偏移修正定位,
-    -- 否则长按会错位到前一条。
-    local meta_base = first_item_has_meta(self.items) and 0 or 1
     for _, piece in ipairs(pieces) do
-        if piece.variant == "meta" then
-            item_idx = item_idx + 1
-        end
         if piece.y and piece.piece_h and piece.y <= y and y < piece.y + piece.piece_h then
-            if piece.variant == "quote" then
-                return self.items and self.items[1]
-            end
-            local mapped = item_idx + meta_base
-            if item_idx >= 1 and self.items and mapped >= 1 and mapped <= #self.items then
-                return self.items[mapped]
+            local idx = tonumber(piece.item_index)
+            if idx and self.items and idx >= 1 and idx <= #self.items then
+                return self.items[idx]
             end
             return nil
         end
