@@ -126,6 +126,12 @@ function Store:normalize_thought_popup_preferences()
         thoughts.tap_to_page=thoughts.tap_to_page==true; changed=true
     end
 
+    -- 想法评论功能已整体移除(需求 2026-12-14):旧安装残留的评论设置键
+    -- 不再有消费者,启动期幂等清除,写回时一并落盘。
+    for _,key in ipairs({"comment_cache_seconds","comment_tap_open","comment_fetch_notice"}) do
+        if thoughts[key]~=nil then thoughts[key]=nil; changed=true end
+    end
+
     if changed then self.db:saveSetting("preferences",preferences) end
     return changed
 end

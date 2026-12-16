@@ -15,7 +15,6 @@ local BatchSync = require("pickthought.batch_sync")
 local Binding = require("pickthought.binding")
 local PopupConfig = require("pickthought.thought_popup.popup_config")
 local PopupDiagnostic = require("pickthought.diagnostic")
-local ReviewComments = require("pickthought.review_comments")
 local Text = require("pickthought.text")
 
 local _ = Text.tr
@@ -36,13 +35,6 @@ local function popup_percent(value, fallback)
 end
 
 M.popup_percent = popup_percent
-
-local function comment_cache_label(value)
-    local ttl = ReviewComments.normalize_ttl(value)
-    if ttl == 0 then return "关闭" end
-    if ttl < 3600 then return tostring(math.floor(ttl / 60)) .. " 分钟" end
-    return "1 小时"
-end
 
 --- 同步进行中时置顶的状态入口(无任务时为 nil,不占菜单位)。
 function M.sync_status_item(plugin)
@@ -355,7 +347,7 @@ function M.annotation_style_menu(plugin)
     return rows
 end
 
---- 想法弹窗设置(位置/高度/宽度/字号/对比度/三分区点按/评论缓存/提示开关)。
+--- 想法弹窗设置(位置/高度/宽度/字号/对比度/点击翻页)。
 function M.thought_popup_menu(plugin)
     local thoughts = plugin:_thought_popup_preferences()
     local position = thoughts.position == "bottom" and "底部" or "居中"
@@ -378,17 +370,6 @@ function M.thought_popup_menu(plugin)
             local enabled = not (plugin:_thought_popup_preferences().tap_to_page == true)
             plugin:_save_thought_popup_preferences({tap_to_page = enabled})
             plugin:toast(enabled and "想法弹窗左右点击翻页已开启" or "想法弹窗左右点击翻页已关闭")
-        end)},
-        {text = "点击中间区域打开评论", enabled_func = function() return plugin:_thought_popup_preferences().tap_to_page == true end, checked_func = function() return plugin:_thought_popup_preferences().comment_tap_open == true end, callback = plugin:safe("thought_popup_center_tap", function()
-            local enabled = not (plugin:_thought_popup_preferences().comment_tap_open == true)
-            plugin:_save_thought_popup_preferences({comment_tap_open = enabled})
-            plugin:toast(enabled and "点击中间区域打开评论已开启" or "点击中间区域打开评论已关闭")
-        end)},
-        {text = "评论缓存：" .. comment_cache_label(thoughts.comment_cache_seconds), callback = plugin:safe("thought_popup_comment_cache", function() plugin:show_comment_cache_picker() end)},
-        {text = "评论数获取提示", checked_func = function() return plugin:_thought_popup_preferences().comment_fetch_notice ~= false end, callback = plugin:safe("thought_popup_fetch_notice", function()
-            local enabled = not (plugin:_thought_popup_preferences().comment_fetch_notice ~= false)
-            plugin:_save_thought_popup_preferences({comment_fetch_notice = enabled})
-            plugin:toast(enabled and "评论数获取提示已开启" or "评论数获取提示已关闭")
         end)},
     }
 end

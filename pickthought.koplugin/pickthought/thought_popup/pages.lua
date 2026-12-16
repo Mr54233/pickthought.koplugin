@@ -63,14 +63,15 @@ end
 local function itemsKey(items)
     local parts = {}
     for _, item in ipairs(items or {}) do
-        parts[#parts + 1] = string.format("%s|%s|%s|%d|%d",
-            tostring(item.abstract or ""),
-            tostring(item.author or ""),
-            tostring(item.content or ""),
-            tonumber(item.likes_count) or 0,
-            -- comment_count 参与 key:后台补齐评论数后 meta 行文本变化,
-            -- 必须让 setContent 判定 key 变化并重排,否则刷了也看不到。
-            tonumber(item.comment_count) or 0)
+        -- 长度前缀编码保留字段边界:作者/正文含 "|" 时不同想法不会撞键
+        -- (CodeRabbit PR#45 一轮;旧 5 字段直拼同样存在,评论数字段移除后顺手修)。
+        local function field(value)
+            value = tostring(value or "")
+            return tostring(#value) .. ":" .. value
+        end
+        parts[#parts + 1] = field(item.abstract) .. "|" .. field(item.author)
+            .. "|" .. field(item.content) .. "|"
+            .. tostring(tonumber(item.likes_count) or 0)
     end
     return table.concat(parts, "\n")
 end
@@ -191,6 +192,7 @@ function PageRenderer:paginate()
             line_bounds = line_bounds,
             align = opts and opts.align or nil,
             targeted_width = opts and opts.targeted_width or nil,
+            item_index = opts and opts.item_index or nil,
         }
         if keep_next and n_lines >= 1 then
             boundaries[#boundaries + 1] = {
@@ -219,6 +221,7 @@ function PageRenderer:paginate()
             pieces[#pieces + 1] = {
                 kind = "separator", fg = block.fg,
                 x = 0, y = y, width = text_w, piece_h = thickness,
+                item_index = block.item_index,
             }
             y = y + thickness + math.floor(base_size * (block.spacing_after or 0) + 0.5)
         elseif block.kind == "meta" then
@@ -245,6 +248,7 @@ function PageRenderer:paginate()
                     math.ceil(likes_w)))
                 likes_piece = {
                     kind = "text", variant = "likes", text = block.likes_text,
+                    item_index = block.item_index,
                     fg = block.likes_fg, face = likes_face,
                     width = likes_w, x = text_w - likes_w, y = y,
                     n_lines = likes_paginated.n_lines, line_h = likes_line_h,
@@ -269,7 +273,7 @@ function PageRenderer:paginate()
             -- 会得出 0,likes 行边界留在构造位置导致整块不可见)。
             local likes_base_y = y
             local author_added = addTextPiece("meta", block.text, block.fg,
-                author_width, 0, false)
+                author_width, 0, false, {item_index = block.item_index})
             if author_added and likes_piece then
                 -- 基线对齐:likes 列顶部下移,与 author 首行基线一致
                 local author_piece = pieces[#pieces]
@@ -312,7 +316,7 @@ function PageRenderer:paginate()
         elseif block.kind == "paragraph" then
             y = y + math.floor(base_size * (block.spacing_before or 0) + 0.5)
             addTextPiece(block.variant, block.text, block.fg, text_w, 0,
-                block.variant == "meta")
+                block.variant == "meta", {item_index = block.item_index})
             y = y + math.floor(base_size * (block.spacing_after or 0) + 0.5)
         end
     end

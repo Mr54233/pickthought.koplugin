@@ -69,109 +69,48 @@ class MenuContractTests(unittest.TestCase):
         self.assertIn("ThoughtPopup.show(options)", source)
         self.assertIn('require("pickthought.thought_popup").cleanup()', source)
 
-    def test_thought_popup_settings_include_comment_cache(self):
-        # 想法评论查看(需求文档 2026-09-05):设置菜单必须有评论缓存入口,
-        # 且选择器支持关闭/5/10/30 分钟/1 小时,关闭时清空当前书缓存。
-        # (2026-09-06:原用例误写在 unittest.main() 之后从未被执行,移回类内。
-        #  R4 后「评论缓存：」入口文案在 menus.lua,选择器仍在 main.lua。)
-        menus = (ROOT / "pickthought.koplugin/pickthought/ui/menus.lua").read_text(encoding="utf-8")
-        self.assertIn("评论缓存：", menus)
-        source = (ROOT / "pickthought.koplugin/main.lua").read_text(encoding="utf-8")
-        self.assertIn("function Plugin:show_comment_cache_picker()", source)
-        for label in ('"关闭"', '"5 分钟"', '"10 分钟"', '"30 分钟（默认）"', '"1 小时"'):
-            self.assertIn(label, source)
-        self.assertIn("comment_cache_seconds=seconds", source)
-        self.assertIn("ReviewComments.Cache.new", source)
-
-    def test_thought_popup_wires_on_view_comments(self):
-        # 弹窗只持有只读回调:main.lua 构造 options 时注入 on_view_comments,
-        # 闭包捕获锚点解析出的 book_id;弹窗组件不得直接持有 store。
-        # (2026-09-06:原用例误写在 unittest.main() 之后从未被执行,移回类内。
-        #  R3 后菜单项与评论入口收敛到 base_widget.lua。)
-        source = (ROOT / "pickthought.koplugin/main.lua").read_text(encoding="utf-8")
-        self.assertIn("options.on_view_comments=function(item,popup)", source)
-        self.assertIn("self:_show_thought_comments(item,popup_book_id,popup)", source)
-        popup_entry = (ROOT / "pickthought.koplugin/pickthought/thought_popup.lua").read_text(encoding="utf-8")
-        self.assertIn("on_view_comments = opts.on_view_comments", popup_entry)
-        base = (ROOT / "pickthought.koplugin/pickthought/thought_popup/base_widget.lua").read_text(encoding="utf-8")
-        self.assertIn('_("查看评论")', base, "base_widget 缺少评论菜单项")
-        self.assertIn("enabled = viewable", base, "base_widget 缺少置灰逻辑")
-        self.assertIn("_enterComments", base)
-        self.assertIn("_backToThoughts", base)
-        for widget in ("center_widget", "widget"):
-            text = (ROOT / f"pickthought.koplugin/pickthought/thought_popup/{widget}.lua").read_text(encoding="utf-8")
-            self.assertIn("_enterComments", text, f"{widget} 缺少进入评论视图")
-            self.assertIn("_backToThoughts", text, f"{widget} 缺少返回想法视图")
-
-    def test_comment_counts_lazy_prefetch_wiring(self):
-        # 评论数懒加载(需求 2026-09-06):视口稳定(翻页/滚动停下防抖)后
-        # 只补当前可见条目。组件暴露 visible_thought_items/refresh_comment_counts
-        # 和防抖回调;scroll_container 提供 on_offset_changed;布局缓存 key
-        # 必须包含 comment_count,否则补数后不重排。
-        # (R3 后视口防抖 _onVisibleItemsChanged 收敛到 base_widget.lua。)
-        source = (ROOT / "pickthought.koplugin/main.lua").read_text(encoding="utf-8")
-        self.assertIn("options.on_visible_items_settled=function()", source)
-        self.assertIn(
-            "self:_prefetch_visible_comment_counts(popup,popup_book_id)", source
-        )
-        self.assertIn(
-            "function Plugin:_prefetch_visible_comment_counts(popup,book_id)", source
-        )
-        popup_entry = (ROOT / "pickthought.koplugin/pickthought/thought_popup.lua").read_text(encoding="utf-8")
-        self.assertIn("on_visible_items_settled = opts.on_visible_items_settled", popup_entry)
-        base = (ROOT / "pickthought.koplugin/pickthought/thought_popup/base_widget.lua").read_text(encoding="utf-8")
-        self.assertIn("_onVisibleItemsChanged", base, "base_widget 缺少视口防抖")
-        self.assertIn("COMMENT_VIEWPORT_DEBOUNCE", base, "base_widget 缺少防抖节奏常量")
-        for widget in ("center_widget", "widget"):
-            text = (ROOT / f"pickthought.koplugin/pickthought/thought_popup/{widget}.lua").read_text(encoding="utf-8")
-            self.assertIn("visible_thought_items", text, f"{widget} 缺少可见条目查询")
-            self.assertIn("refresh_comment_counts", text, f"{widget} 缺少刷新")
-        scroll = (ROOT / "pickthought.koplugin/pickthought/thought_popup/scroll_container.lua").read_text(encoding="utf-8")
-        self.assertIn("on_offset_changed", scroll)
-        pages = (ROOT / "pickthought.koplugin/pickthought/thought_popup/pages.lua").read_text(encoding="utf-8")
-        self.assertIn("item.comment_count", pages, "布局缓存 key 必须含 comment_count")
-
-    def test_comment_fetch_notice_setting(self):
-        # 用户拍板(2026-09-06):批量拉取的几秒里默认弹"正在获取评论数…"
-        # 提示;想法弹窗设置提供开关,默认开(nil 视为开,向后兼容)。
-        # (R4 后设置项文案在 menus.lua,拉取流程与提示在 main.lua。)
-        menus = (ROOT / "pickthought.koplugin/pickthought/ui/menus.lua").read_text(encoding="utf-8")
-        self.assertIn('text = "评论数获取提示"', menus)
-        self.assertIn("comment_fetch_notice ~= false", menus)
-        main = (ROOT / "pickthought.koplugin/main.lua").read_text(encoding="utf-8")
-        self.assertIn('"正在获取评论数…"', main)
-
-    def test_comment_prefetch_notice_does_not_block_input(self):
-        # F4/F5(真机反馈 2026-09-13):预取提示必须不挡弹窗。
-        # 历史演变:阻塞时代请求占死 UI 循环,toast 通道(从不截停事件
-        # 传播)是唯一能让输入到达下层的方式;2026-10-07 预取/查看评论
-        # 双双子进程化后,获取不再受 UI 影响,提示语义按用户最新拍板定稿:
-        # 普通 InfoMessage 压在栈顶——第一击被全屏 TapClose 消费只关提示,
-        # 第二击才落到书页/弹窗(toast 通道一击两用"关提示+翻页",
-        # 真机反馈"不符合逻辑");dismissable=false(不可点掉)已废除。
-        # "查看评论"的加载提示仅存在于 fork 失败回退的同步路径(请求期间
-        # UI 冻结,toast 与否无观察差异),保持 toast 通道不变。
-        source = (ROOT / "pickthought.koplugin/main.lua").read_text(encoding="utf-8")
-        self.assertIn(
-            'InfoMessage:new{text="正在获取评论数…",timeout=30}',
-            source,
-            "预取提示必须是普通 InfoMessage:可点掉,且第一击只关提示不穿透",
-        )
-        notice_seg = source.split('text="正在获取评论数…"', 1)[1][:60]
-        self.assertNotIn(
-            "toast=true", notice_seg,
-            "预取提示不得走 toast 通道(一击两用:关提示+翻页,不符合逻辑)",
-        )
-        blocker = source.split('text="正在加载评论…"', 1)[1][:80]
-        self.assertIn(
-            "toast=true", blocker,
-            "查看评论回退路径(fork 失败同步加载)保持 toast 通道",
-        )
-        self.assertNotIn(
-            "dismissable=false",
-            blocker,
-            "查看评论的加载提示同样必须可点掉",
-        )
+    def test_comment_feature_removed(self):
+        # 评论功能已整体移除(需求 2026-12-14):插件不得再包含评论接口、
+        # 评论模块与评论设置;防回归契约。
+        plugin_dir = ROOT / "pickthought.koplugin"
+        self.assertFalse((plugin_dir / "pickthought/review_comments.lua").exists())
+        self.assertFalse((plugin_dir / "pickthought/ensure_online.lua").exists())
+        self.assertFalse((plugin_dir / "pickthought/thought_popup/comments_view.lua").exists())
+        for path in (
+            plugin_dir / "main.lua",
+            plugin_dir / "pickthought/api.lua",
+            plugin_dir / "pickthought/ui/menus.lua",
+            plugin_dir / "pickthought/store.lua",
+            plugin_dir / "pickthought/thought_popup/base_widget.lua",
+            plugin_dir / "pickthought/thought_popup/center_widget.lua",
+            plugin_dir / "pickthought/thought_popup/widget.lua",
+            plugin_dir / "pickthought/thought_popup/content_builder.lua",
+        ):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("ReviewComments", text, f"{path.name} 不得引用 ReviewComments")
+            self.assertNotIn("EnsureOnline", text, f"{path.name} 不得引用 EnsureOnline")
+            self.assertNotIn("comment_count", text, f"{path.name} 不得含评论数逻辑")
+            self.assertNotIn("/web/review/single", text, f"{path.name} 不得调用评论接口")
+        # 端点与已删方法定义的断言落在定义处 api.lua,防止只在 main.lua 恢复
+        # 接线也能骗过契约(CodeRabbit PR#45 一轮);方法名断言同时覆盖
+        # 没有独立端点字符串的 Api:web_progress。
+        api = (plugin_dir / "pickthought/api.lua").read_text(encoding="utf-8")
+        for endpoint in ("/shelf/sync", "/book/getprogress", "/web/book/bestbookmarks",
+                         "/web/review/list", "/web/review/single"):
+            self.assertNotIn(endpoint, api, f"api.lua 不得包含无调用方端点 {endpoint}")
+        for method in ("function Api:review_comments", "function Api:shelf",
+                       "function Api:progress", "function Api:web_progress",
+                       "function Api:web_bestbookmarks", "function Api:web_chapter_reviews"):
+            self.assertNotIn(method, api, f"api.lua 不得恢复已删方法 {method}")
+        source = (plugin_dir / "main.lua").read_text(encoding="utf-8")
+        for endpoint in ("/shelf/sync", "/book/getprogress", "/web/book/bestbookmarks", "/web/review/list"):
+            self.assertNotIn(endpoint, source, f"main.lua 不得包含无调用方端点 {endpoint}")
+        store = (plugin_dir / "pickthought/store.lua").read_text(encoding="utf-8")
+        # 三个孤儿键都必须出现在清除循环里(行为断言在 test_thought_popup_config)。
+        for setting in ("comment_cache_seconds", "comment_tap_open", "comment_fetch_notice"):
+            self.assertNotIn(setting, (plugin_dir / "pickthought/ui/menus.lua").read_text(encoding="utf-8"))
+            self.assertNotIn(setting, (plugin_dir / "pickthought/thought_popup/popup_config.lua").read_text(encoding="utf-8"))
+            self.assertIn(f'"{setting}"', store, f"store 归一化应清除孤儿键 {setting}")
 
     def test_book_actions_has_single_reset_and_restore_entries(self):
         # F6(真机反馈 2026-09-13 二轮):book_actions 里「重置本书」曾字面重复
@@ -193,17 +132,6 @@ class MenuContractTests(unittest.TestCase):
             'callback=act(function() self:restore_original(path) end)', actions,
             "还原原书入口应接线 restore_original",
         )
-
-    def test_comment_prefetch_constants_declared_before_use(self):
-        # 回归(2026-09-06 真机"想法弹窗打开失败 time.lua arithmetic on nil"):
-        # 节奏常量的 local 声明在 _show_thought_href 之后,Lua local 无提升,
-        # 函数内读到全局 nil → scheduleIn(nil) 崩溃。声明必须在使用点之前。
-        source = (ROOT / "pickthought.koplugin/main.lua").read_text(encoding="utf-8")
-        decl = source.find("local COMMENT_PREFETCH_FIRST_DELAY")
-        use = source.find("function Plugin:_show_thought_href")
-        self.assertGreaterEqual(decl, 0, "找不到节奏常量声明")
-        self.assertGreater(use, 0, "找不到 _show_thought_href")
-        self.assertLess(decl, use, "节奏常量必须声明在 _show_thought_href 之前(local 无提升)")
 
 
 if __name__ == "__main__":

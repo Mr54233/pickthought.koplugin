@@ -30,22 +30,13 @@ local AnnotationStyle=require("pickthought.annotation_style")
 local Event=require("ui/event")
 local PopupDiagnostic=require("pickthought.diagnostic")
 local PopupConfig=require("pickthought.thought_popup.popup_config")
-local ReviewComments=require("pickthought.review_comments")
 local Menus=require("pickthought.ui.menus")
-local EnsureOnline=require("pickthought.ensure_online")
 local BookDetail=require("pickthought.book_detail")
 local CoverThumbnail=require("pickthought.cover_thumbnail")
 local _=Text.tr
 local unpack_args=unpack or table.unpack
 local source=debug.getinfo(1,"S").source:gsub("^@",""); local ROOT=source:match("^(.*)/main%.lua$") or "."
 local Plugin=WidgetContainer:extend{name="pickthought",is_doc_only=false,version=Config.VERSION}
-
--- 评论数懒加载节奏(评论数懒加载需求 2026-09-06)。必须声明在文件头部:
--- _show_thought_href 在这些 local 声明之前就会用到(教训同 check_exists=nil,
--- 2026-09-06 真机"想法弹窗打开失败 time.lua arithmetic on nil"即此)。
--- FIRST_DELAY 只是首屏第一轮等首帧刷完的间隙;请求节奏由 HTTP 层限速
--- (min_interval 0.45s)兜底,不在此叠加等待。
-local COMMENT_PREFETCH_FIRST_DELAY=0.6
 
 local function sanitize_saved_auth(store)
     local auth=store:auth()
@@ -496,37 +487,6 @@ function Plugin:_save_thought_popup_preferences(update)
     for key,value in pairs(update or {}) do preferences.thoughts[key]=value end
     self.store:save_preferences(preferences)
     return preferences.thoughts
-end
-
-function Plugin:show_comment_cache_picker()
-    local ButtonDialog=require("ui/widget/buttondialog")
-    local dialog
-    local function choose(seconds,label)
-        UIManager:close(dialog)
-        self:_save_thought_popup_preferences({comment_cache_seconds=seconds})
-        -- 关闭时清空当前书缓存表(实施文档 §8 #6);文件管理器中无当前书
-        -- 时跳过,残留条目会按各自过期时间自然失效。
-        if seconds==0 then
-            local path=self:current_doc_path()
-            local bound=path and Binding.get(self.store,path)
-            if bound and bound.book_id then
-                pcall(function()
-                    ReviewComments.Cache.new{
-                        path=self.store:book_dir(bound.book_id).."/review_comments.db",
-                    }:clear()
-                end)
-            end
-        end
-        self:toast("评论缓存已设为"..label)
-    end
-    dialog=ButtonDialog:new{title="想法评论缓存",buttons={
-        {{text="关闭",callback=function() choose(0,"关闭") end}},
-        {{text="5 分钟",callback=function() choose(300,"5 分钟") end}},
-        {{text="10 分钟",callback=function() choose(600,"10 分钟") end}},
-        {{text="30 分钟（默认）",callback=function() choose(1800,"30 分钟") end}},
-        {{text="1 小时",callback=function() choose(3600,"1 小时") end}},
-    }}
-    UIManager:show(dialog)
 end
 
 function Plugin:show_thought_popup_position_picker()
@@ -1952,7 +1912,10 @@ end
 
 -- 重置本书:清该书所有同步缓存/想法/映射 + 还原原书(若有注入)。
 -- 双重确认(破坏性)。回到"未同步+原版书"状态,保留绑定关系。重新同步即可恢复。
-local RESET_TARGETS = {"sync-cache", "thoughts", "thoughts.db", "thoughts.db-wal", "thoughts.db-shm", "thoughts.db.isolated"}
+-- review_comments.db* 为已移除的评论功能缓存(需求 2026-12-14):
+-- 重置顺带清掉存量设备的残留文件。
+local RESET_TARGETS = {"sync-cache", "thoughts", "thoughts.db", "thoughts.db-wal", "thoughts.db-shm", "thoughts.db.isolated",
+    "review_comments.db", "review_comments.db-wal", "review_comments.db-shm"}
 
 function Plugin:reset_book_data(path)
     if self:_sync_mutation_blocked("同步任务进行中,请等它完成或取消后再重置本书") then return end
@@ -2178,17 +2141,6 @@ function Plugin:_show_thought_href(href)
         local items_started=PopupDiagnostic.now()
         local items=Thoughts.popup_items(group)
         PopupDiagnostic.log("popup_items", {elapsed_ms=PopupDiagnostic.elapsed(items_started), count=#items})
-        -- 想法列表 meta 行显示已知评论数:仅读缓存库不发请求(列表接口没有
-        -- 评论数字段,数据来自点开过的想法,见 ReviewComments.cached_total_counts)。
-        local review_ids={}
-        for _,it in ipairs(items) do
-            if tostring(it.review_id or "")~="" then review_ids[#review_ids+1]=it.review_id end
-        end
-        local comment_counts=ReviewComments.cached_total_counts(
-            self.store:book_dir(info.book_id).."/review_comments.db",review_ids)
-        for _,it in ipairs(items) do
-            it.comment_count=tonumber(comment_counts[it.review_id] or 0) or 0
-        end
         if #items==0 then self:info("没有想法内容"); return end
         local require_started=PopupDiagnostic.now()
         local ThoughtPopup=require("pickthought.thought_popup")
@@ -2196,28 +2148,9 @@ function Plugin:_show_thought_href(href)
         local config_started=PopupDiagnostic.now()
         local PopupConfig=require("pickthought.thought_popup.popup_config")
         local options=PopupConfig.build(self,items)
-        -- 想法评论入口(需求文档"想法评论查看"):闭包捕获当前锚点解析出的
-        -- book_id,弹窗组件只持有只读回调,不直接接触 store/网络栈。
-        local popup_book_id=info.book_id
-        -- 先声明再构造闭包:选项回调要捕获 show 返回的弹窗实例
-        -- (教训来自 check_exists=nil)。
-        local popup
-        options.on_view_comments=function(item,popup)
-            return self:_show_thought_comments(item,popup_book_id,popup)
-        end
-        -- 评论数懒加载:视口稳定(翻页/滚动停下防抖)后只补当前可见条目。
-        options.on_visible_items_settled=function()
-            self:_prefetch_visible_comment_counts(popup,popup_book_id)
-        end
         PopupDiagnostic.log("popup_config_build", {elapsed_ms=PopupDiagnostic.elapsed(config_started)})
         local popup_started=PopupDiagnostic.now()
         popup=ThoughtPopup.show(options)
-        -- 首屏第一轮评论数补齐:等首帧刷完,与视口防抖同节奏触发。
-        UIManager:scheduleIn(COMMENT_PREFETCH_FIRST_DELAY,function()
-            pcall(function()
-                self:_prefetch_visible_comment_counts(popup,popup_book_id)
-            end)
-        end)
         PopupDiagnostic.log("popup_show_return", {elapsed_ms=PopupDiagnostic.elapsed(popup_started), total_ms=PopupDiagnostic.elapsed(started)})
         logger.info("[撷思][ThoughtPopup] opened",
             "book=",tostring(info.book_id),"chapter=",tostring(info.chapter_uid),
@@ -2232,390 +2165,6 @@ function Plugin:_show_thought_href(href)
     PopupDiagnostic.log("show_end", {elapsed_ms=PopupDiagnostic.elapsed(started), ok=ok})
     if owns_request then PopupDiagnostic.finish() end
     return true
-end
-
--- 评论加载错误分类:网络/鉴权/限流/响应,复用 Http 层的判定函数。
-function Plugin:_classify_comment_error(text)
-    text=tostring(text or "")
-    if Http.is_auth_error(text) then return "not_logged_in" end
-    if Http.is_rate_limit_error(text) then return "rate_limited" end
-    if Http.is_network_error(text) then return "network" end
-    return "invalid_response"
-end
-
--- 在线加载一条想法的评论:请求 → 归一化,失败返回结构化错误。
--- 缓存读写由 ReviewComments.cache_get 包裹,本方法只负责"未命中时的加载"。
-function Plugin:_request_review_comments(review_id,options)
-    local ok,data=pcall(function() return self.api:review_comments(review_id,options) end)
-    if not ok then
-        local kind=self:_classify_comment_error(data)
-        return {ok=false,error=kind,message=ReviewComments.message_for(kind)}
-    end
-    if type(data) ~= "table" then
-        return {ok=false,error="invalid_response",
-            message=ReviewComments.message_for("invalid_response")}
-    end
-    return ReviewComments.normalize_response(data,review_id)
-end
-
--- 评论数懒加载(需求 2026-09-06):视口稳定(翻页/滚动停下防抖)后,
--- 只补"当前可见"的想法。触发点:弹窗打开后的首轮 + 组件的防抖回调
--- on_visible_items_settled。列表接口没有评论数字段(2026-09-06 真机
--- 155KB 响应全字段核验),逐条详情是唯一来源;缓存命中的就地补显示,
--- 未缓存的整批搬子进程串行拉取(2026-10-07:同步请求锁死 UI 循环的
--- 根因,子进程化后父循环全程可交互),整批完成后一次性刷新(用户
--- 拍板:逐条刷"一下一下"观感差,攒一批一起上屏观感等同并发)。
--- 离线不为此自动开 Wi-Fi——点"查看评论"时才走 ensure_online。
-
-function Plugin:_prefetch_visible_comment_counts(popup,book_id)
-    local ttl=ReviewComments.normalize_ttl(
-        self:_thought_popup_preferences().comment_cache_seconds)
-    if ttl<=0 then return end
-    if not (popup and type(popup.visible_thought_items)=="function"
-        and type(popup.refresh_comment_counts)=="function") then return end
-    local shown=true
-    pcall(function() shown=UIManager:isWidgetShown(popup)~=false end)
-    if not shown then return end
-    local connected=false
-    pcall(function()
-        local NetworkMgr=require("ui/network/manager")
-        connected=NetworkMgr:isConnected()==true
-    end)
-    if not connected then return end
-    local visible=popup:visible_thought_items()
-    local cache=ReviewComments.Cache.new{
-        path=self.store:book_dir(book_id).."/review_comments.db",
-    }
-    local now=os.time()
-    local changed=false
-    local pending={}
-    for _,it in ipairs(visible) do
-        local rid=tostring(it and it.review_id or "")
-        if rid~="" and (tonumber(it.comment_count) or 0)<=0 then
-            local record=cache:get(rid,now)
-            if record then
-                local count=tonumber(record.total_count) or 0
-                -- 数值真变了才置脏:缓存命中的条目每次视口稳定都会走到这里,
-                -- 无差别置脏会让翻页停稳后反复重排重绘(真机:页面闪烁)。
-                if (tonumber(it.comment_count) or 0)~=count then
-                    it.comment_count=count
-                    changed=true
-                end
-            else
-                pending[#pending+1]=it
-            end
-        end
-    end
-    -- 缓存里就有的立即补上(条目与弹窗共享同一张表)
-    if changed then popup:refresh_comment_counts() end
-    if #pending==0 then return end
-    -- 子进程后台预取(2026-10-07 真机反馈:旧步进方案每条仍是一次同步
-    -- HTTP,单个请求期间 UI 循环照样锁死——输入事件被排队、请求结束后
-    -- 一次性灌入,用户实测"点什么都没用,结束后指令全部一次输入"。
-    -- 与查看评论同一解法:整批搬进子进程,父循环 0.5s 轮询结果文件,
-    -- 期间全程可交互;结果照常落缓存,弹窗还开着就一次性补显示。)
-    -- 单飞:上一轮子进程还在跑就跳过本轮(HTTP 限速器状态随 fork 分拷,
-    -- 双跑=双倍请求速率;sqlite 写也会锁竞争)。跑完自然落缓存,下次
-    -- 视口稳定会把漏掉的条目补上。
-    if self._comment_prefetch_pid
-        and U.file_exists("/proc/"..tostring(self._comment_prefetch_pid)) then
-        logger.info("[撷思][ReviewComments] prefetch in-flight, skip round")
-        return
-    end
-    -- 获取提示(用户拍板 2026-09-06):整批要几秒,默认弹提示告诉用户
-    -- "在干活";设置里可关。所有退出路径都要关闭(close_notice 幂等)。
-    -- 普通 InfoMessage(真机反馈 2026-10-07 三轮定稿):不走 toast 通道——
-    -- toast 在 uimanager 硬编码"从不截停事件传播",一击会同时关提示+
-    -- 翻页(用户:不符合逻辑)。普通提示压在栈顶,第一击被它的全屏
-    -- TapClose 消费掉只关提示,第二击才落到书页/弹窗;获取在子进程
-    -- 照常进行,提示挡不挡栈顶毫无影响。timeout=30 安全网。
-    local notice
-    if self:_thought_popup_preferences().comment_fetch_notice~=false then
-        notice=InfoMessage:new{text="正在获取评论数…",timeout=30}
-        UIManager:show(notice)
-        pcall(function() UIManager:forceRePaint() end)
-    end
-    local function close_notice()
-        if notice then
-            pcall(function() UIManager:close(notice) end)
-            notice=nil
-        end
-    end
-    logger.info("[撷思][ReviewComments] prefetch visible","book=",tostring(book_id),
-        "pending=",tostring(#pending))
-    local FFIUtil=require("ffi/util")
-    local result_path=self.store.temp_dir.."/prefetch-counts-"
-        ..tostring(os.time()).."-"..tostring(math.random(100000,999999))..".json"
-    local batch={}
-    for _,it in ipairs(pending) do batch[#batch+1]=it.review_id end
-    local child=function()
-        -- 子进程退出由 koreader-base 的 runInSubProcess 兜底:它把回调包在
-        -- 自带 xpcall 里、结束即调 ffi.C._exit(0),无需(也不能)在此手动
-        -- _exit——require("ffi") 返回的模块无 _exit 字段,旧写法每轮必抛
-        -- "attempt to call a nil value"噪音进 crash.log(2026-11-15 定位)。
-        -- 与 async.lua/sync_task.lua/power_inhibit.lua 的子进程用法对齐。
-        local ok_child,results=pcall(function()
-            local out={}
-            for _,rid in ipairs(batch) do
-                local r=ReviewComments.cache_get(cache,rid,
-                    function() return self:_request_review_comments(rid,
-                        {pacing_min_interval=0.2}) end,
-                    book_id,os.time(),ttl)
-                if type(r)=="table" and r.ok then
-                    out[#out+1]={review_id=rid,
-                        total_count=tonumber(r.total_count) or 0}
-                end
-            end
-            return out
-        end)
-        local ok_json,encoded=pcall(function()
-            return require("pickthought.json").encode(
-                ok_child and (results or {}) or {child_error=true})
-        end)
-        if ok_json then
-            U.atomic_write(result_path,encoded,true)
-        end
-    end
-    local ok_pid,pid=pcall(FFIUtil.runInSubProcess,child,false,false)
-    if not ok_pid or not pid then
-        -- fork 失败(极端低内存):放弃本轮预取,不回退同步路径——预取是
-        -- 锦上添花,不该为此重新引入 UI 锁死;点开单条走查看评论路径。
-        logger.warn("[撷思][ReviewComments] fork failed, skip prefetch round")
-        close_notice()
-        return
-    end
-    self._comment_prefetch_pid=pid
-    local poll_deadline=os.time()+300
-    local poll
-    poll=function()
-        -- 先回收子进程(waitpid),再查结果文件
-        pcall(function() FFIUtil.isSubProcessDone(pid) end)
-        local still_shown=true
-        pcall(function() still_shown=UIManager:isWidgetShown(popup)~=false end)
-        if not still_shown then
-            -- 弹窗已关:提示收回;子进程照常跑完落缓存,结果不再上屏
-            close_notice()
-        end
-        if U.file_exists(result_path) then
-            local raw=U.read_file(result_path,true)
-            os.remove(result_path)
-            if self._comment_prefetch_pid==pid then self._comment_prefetch_pid=nil end
-            close_notice()
-            local ok_decode,list=pcall(function()
-                return require("pickthought.json").decode(raw or "")
-            end)
-            if still_shown and ok_decode and type(list)=="table" then
-                local by_id={}
-                for _,r in ipairs(list) do
-                    by_id[tostring(r.review_id)]=tonumber(r.total_count) or 0
-                end
-                local done=0
-                for _,it in ipairs(pending) do
-                    local c=by_id[tostring(it.review_id)]
-                    if c and (tonumber(it.comment_count) or 0)~=c then
-                        it.comment_count=c
-                        done=done+1
-                    end
-                end
-                -- 整批一次性刷新(条目与弹窗共享同一张表):
-                -- 逐条刷"一下一下",攒一批一起上屏观感等同并发。
-                if done>0 then popup:refresh_comment_counts() end
-            end
-            return
-        end
-        if not U.file_exists("/proc/"..tostring(pid)) then
-            -- /proc 消失(顶部 waitpid 已回收)才释放单飞占位:提前清 pid
-            -- 会放行新轮次与仍存活的子进程双跑(双倍请求速率,CodeRabbit #31)
-            if self._comment_prefetch_pid==pid then self._comment_prefetch_pid=nil end
-            close_notice()
-            return
-        end
-        if os.time()>poll_deadline then
-            -- 到期不放弃轮询、不清单飞占位:降级为慢速回收直到子进程退出,
-            -- 其间结果文件出现仍照常应用;提示由自身 timeout=30 收回
-            UIManager:scheduleIn(10,poll)
-            return
-        end
-        if os.time()>poll_deadline+300 then
-            -- 硬顶(HTTP 超时上界理应兜住,理论不该到这):放弃占位与结果
-            if self._comment_prefetch_pid==pid then self._comment_prefetch_pid=nil end
-            close_notice()
-            logger.warn("[撷思][ReviewComments] prefetch poll hard cap:",result_path)
-            return
-        end
-        UIManager:scheduleIn(0.5,poll)
-    end
-    UIManager:scheduleIn(0.5,poll)
-end
-
--- 查看想法评论(长按菜单入口,实施文档 §6「加载与错误处理」):
---   缓存命中 → 直接返回结果(弹窗立即切换视图);
---   未命中且在线 → 阻塞式短超时请求(InfoMessage+forceRePaint 提示);
---   未命中且离线 → 自动打开 Wi-Fi 异步等待,就绪后补发请求并把结果
---   迟到投递给仍在显示的弹窗;此时返回 nil,弹窗菜单不做同步切换。
-function Plugin:_show_thought_comments(item,book_id,popup)
-    logger.info("[撷思][ReviewComments] enter", "book=", tostring(book_id),
-        "review_id=", tostring(item and item.review_id or ""),
-        "popup=", tostring(popup ~= nil))
-    local review_id=tostring(item and item.review_id or "")
-    if review_id=="" then
-        logger.warn("[撷思][ReviewComments] 缺少 review_id")
-        return {ok=false,error="invalid_review_id",
-            message=ReviewComments.message_for("invalid_review_id")}
-    end
-    local ttl=ReviewComments.normalize_ttl(
-        self:_thought_popup_preferences().comment_cache_seconds)
-    local cache=nil
-    if ttl>0 then
-        cache=ReviewComments.Cache.new{
-            path=self.store:book_dir(book_id).."/review_comments.db",
-        }
-    end
-    local function popup_shown()
-        local ok,shown=pcall(function() return popup and UIManager:isWidgetShown(popup) end)
-        return ok and shown==true
-    end
-    local function deliver(result)
-        if not popup_shown() then
-            logger.info("[撷思][ReviewComments] 弹窗已关闭,丢弃迟到结果")
-            return
-        end
-        if type(result)=="table" and result.ok then
-            popup:_enterComments(item,result)
-        else
-            popup:_showCommentNotice(type(result)=="table" and result.message
-                or ReviewComments.message_for("network"))
-        end
-    end
-    local function blocking_load()
-        -- 短超时阻塞请求:先刷出提示,避免墨水屏在请求期间毫无反馈。
-        -- toast=true(F5 同款):请求期间 UI 循环被同步 HTTP 占死,普通
-        -- InfoMessage 的点击关闭根本处理不到,看起来"点不掉";toast 通道
-        -- 不截停事件,提示只是告知,配合续期冷静期把阻塞时间压到有限。
-        local notice=InfoMessage:new{text="正在加载评论…",toast=true}
-        UIManager:show(notice)
-        pcall(function() UIManager:forceRePaint() end)
-        local result=ReviewComments.cache_get(cache,review_id,
-            function() return self:_request_review_comments(review_id) end,
-            book_id,os.time(),ttl)
-        pcall(function() UIManager:close(notice) end)
-        return result
-    end
-
-    -- 1) 缓存命中(离线可用):直接返回。
-    if cache and ttl>0 then
-        local record=cache:get(review_id,os.time())
-        if record then
-            record.ok=true
-            record.from_cache=true
-            record.review_id=review_id
-            return record
-        end
-    end
-
-    -- 2) 已联网:同步加载并返回。
-    local connected=false
-    pcall(function()
-        local NetworkMgr=require("ui/network/manager")
-        connected=NetworkMgr:isConnected()==true
-    end)
-    logger.info("[撷思][ReviewComments] cache miss, connected=", tostring(connected))
-    if connected then
-        -- 子进程后台获取(2026-10-07 三轮反馈:同步 HTTP 占死 UI 循环,
-        -- 请求期间点击事件根本处理不到,提示永远"点不掉"——冷静期只是
-        -- 缩短阻塞,没有解决阻塞本身)。子进程跑请求,父循环继续处理
-        -- 输入:点按屏幕随时关提示/关弹窗;子进程完成即落缓存,稍后
-        -- 重新打开秒出;结果迟到且弹窗仍在则直接投递。
-        local FFIUtil=require("ffi/util")
-        local result_path=self.store.temp_dir.."/review-comments-"
-            ..tostring(os.time()).."-"..tostring(math.random(100000,999999))..".json"
-        local child=function()
-            -- 子进程退出同预取路径:koreader-base runInSubProcess 自带
-            -- xpcall+ffi.C._exit(0) 兜底,旧写法 require("ffi")._exit(0)
-            -- 每次必抛 nil 调用错误(字段在 ffi.C,不在 ffi 模块),
-            -- 仅产生 crash.log 噪音,功能无损(2026-11-15 定位后移除)。
-            local ok_child,result=pcall(function()
-                return ReviewComments.cache_get(cache,review_id,
-                    function() return self:_request_review_comments(review_id) end,
-                    book_id,os.time(),ttl)
-            end)
-            local ok_json,encoded=pcall(function()
-                return require("pickthought.json").encode(
-                    ok_child and (result or {ok=false})
-                        or {ok=false,error="network",
-                            message=ReviewComments.message_for("network")})
-            end)
-            if ok_json then
-                U.atomic_write(result_path,encoded,true)
-            end
-        end
-        local ok_pid,pid=pcall(FFIUtil.runInSubProcess,child,false,false)
-        if not ok_pid or not pid then
-            -- fork 失败(极端低内存):回退同步加载,行为与旧版一致。
-            deliver(blocking_load())
-            return nil
-        end
-        local poll_deadline=os.time()+180
-        local poll
-        poll=function()
-            local child_done=not U.file_exists("/proc/"..tostring(pid))
-            if U.file_exists(result_path) then
-                local raw=U.read_file(result_path,true)
-                os.remove(result_path)
-                pcall(function() FFIUtil.isSubProcessDone(pid) end) -- 回收防僵尸
-                local ok_decode,decoded=pcall(function()
-                    return require("pickthought.json").decode(raw or "")
-                end)
-                logger.info("[撷思][ReviewComments] subprocess fetch done ok=",
-                    tostring(type(decoded)=="table" and decoded.ok or tostring(decoded):sub(1,40)))
-                deliver(ok_decode and decoded or nil)
-                return
-            end
-            if child_done then
-                -- 子进程无结果退出( fork 前失败等):按网络错误收尾
-                logger.warn("[撷思][ReviewComments] child exited without result")
-                deliver(nil)
-                return
-            end
-            if os.time()>poll_deadline then
-                -- 到期不放弃轮询(CodeRabbit #31):降级为慢速回收直到
-                -- 子进程退出(僵尸靠结果/退出分支的 waitpid 逐轮回收),
-                -- 其间若结果文件出现仍照常投递
-                UIManager:scheduleIn(10,poll)
-                return
-            end
-            if os.time()>poll_deadline+300 then
-                -- 硬顶(HTTP 超时上界理应兜住,理论不该到这):放弃结果
-                pcall(function() os.remove(result_path) end)
-                logger.warn("[撷思][ReviewComments] subprocess poll hard cap:",
-                    result_path)
-                return
-            end
-            UIManager:scheduleIn(0.5,poll)
-        end
-        UIManager:scheduleIn(0.5,poll)
-        return nil
-    end
-
-    -- 3) 离线:异步开 Wi-Fi,就绪后补发请求(实施文档 §7)。
-    logger.info("[撷思][ReviewComments] offline, starting ensure_online")
-    popup:_showCommentNotice("正在打开 Wi-Fi…")
-    EnsureOnline.ensure_online{
-        on_status=function(text)
-            if popup_shown() then popup:_showCommentNotice(text) end
-        end,
-        on_ready=function()
-            if not popup_shown() then
-                logger.info("[撷思][ReviewComments] 联网就绪但弹窗已关闭,跳过加载")
-                return
-            end
-            deliver(blocking_load())
-        end,
-        on_error=function(message)
-            if popup_shown() then popup:_showCommentNotice(message) end
-        end,
-    }
-    return nil
 end
 
 -- A1(需求 2026-10-24):屏幕左右边缘带内的点击让给翻页——对齐上游
