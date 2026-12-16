@@ -1,15 +1,15 @@
 {
-  "version": "0.6.1",
-  "name": "撷思 PickThought 0.6.1",
+  "version": "0.6.2",
+  "name": "撷思 PickThought 0.6.2",
   "package_type": "full",
-  "package_url": "https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.1/pickthought.koplugin.zip",
+  "package_url": "https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.2/pickthought.koplugin.zip",
   "package_urls": [
-    "https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.1/pickthought.koplugin.zip",
-    "https://ghfast.top/https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.1/pickthought.koplugin.zip",
-    "https://gh-proxy.com/https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.1/pickthought.koplugin.zip",
-    "https://ghproxy.net/https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.1/pickthought.koplugin.zip"
+    "https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.2/pickthought.koplugin.zip",
+    "https://ghfast.top/https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.2/pickthought.koplugin.zip",
+    "https://gh-proxy.com/https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.2/pickthought.koplugin.zip",
+    "https://ghproxy.net/https://github.com/Mr54233/pickthought.koplugin/releases/download/v0.6.2/pickthought.koplugin.zip"
   ],
-  "size": 869333,
-  "sha256": "59b913f8f5527f42c110f4d4fca64403d53ca6fa39ec9c03d9caddb351323be8",
-  "notes": "问题修复：\n修复评论子进程退出时报错（PR #40）"
+  "size": 844418,
+  "sha256": "f8a540c887a355f94dd06ecde37af14f5f7812877f6999777157569167543854",
+  "notes": "结构调整：\n移除想法评论功能,收敛接口面（PR #45）"
 }
